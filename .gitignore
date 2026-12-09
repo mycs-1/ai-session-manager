@@ -1,0 +1,12 @@
+node_modules/
+dist/
+menubar/build/
+release/
+packages/*/node_modules/
+packages/*/lib/
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+.ai-sessions/

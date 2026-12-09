@@ -1,0 +1,5 @@
+# Non-invasive AI Session Manager event bridge layer for DeepSeek Harness (DSH).
+# Does not replace or disable any core DSH service or @michengai/dsh-archive-manager.
+- insert:
+    - id: ai-session-manager-bridge
+      name: "@ai-session-manager/dsh-bridge"

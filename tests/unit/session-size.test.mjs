@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {SessionSizeCalculator} from '../../dist/size-calculator.js';
+import {batchCheckFlocks,lockPidActive} from '../../dist/native-helper.js';
+
+test('counts stored rollout variants and excludes workspace symlink targets', t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aism-size-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const id='example', raw=path.join(root,'sessions','rollout-example.jsonl');
+  const ws=path.join(root,'active','codex',id);
+  for(const d of [ws,path.dirname(raw),path.join(root,'archived_sessions')]) fs.mkdirSync(d,{recursive:true});
+  fs.writeFileSync(raw,'abc');
+  fs.writeFileSync(raw+'.zst','zz');
+  fs.writeFileSync(path.join(root,'archived_sessions',path.basename(raw)),'abcd');
+  fs.writeFileSync(path.join(ws,'asset'),'12345');
+  fs.symlinkSync(root,path.join(ws,'cycle'));
+  const calc=new SessionSizeCalculator(root);
+  const snap={tool:'codex',sessionId:id,meta:{rolloutPath:raw}};
+  const row={tierRoot:root,workspacePath:ws,managementState:'managed',projectRoot:root};
+  assert.deepEqual(calc.measure(snap,row),{toolDataBytes:9,workspaceBytes:5,diskSizeBytes:14});
+  const rows = new Map([[id,row]]);
+  assert.equal(calc.measureBatch([snap],rows).get(id).diskSizeBytes,14);
+  fs.appendFileSync(path.join(ws,'asset'),'67');
+  assert.equal(calc.measureBatch([snap],rows,new Set([id])).get(id).diskSizeBytes,16);
+  fs.appendFileSync(raw,'x');
+  assert.equal(calc.measureBatch([snap],rows,undefined,true).get(id).diskSizeBytes,17);
+  assert.equal(calc.measure(snap,row).workspaceBytes,7);
+});
+test('unrepresentable lock names and symlinks fail closed', async t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aism-lock-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const normal=path.join(root,'normal'),link=path.join(root,'link'),odd=path.join(root,'a\nb');
+  fs.writeFileSync(normal,String(process.pid));
+  fs.symlinkSync(normal,link);
+  assert.deepEqual(await batchCheckFlocks([normal,link,odd]),new Set([link,odd]));
+  assert.equal(lockPidActive(link,()=>false),true);
+  assert.equal(lockPidActive(normal,p=>p===process.pid),true);
+});

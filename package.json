@@ -1,0 +1,23 @@
+{
+  "name": "ai-session-manager",
+  "version": "0.1.0",
+  "description": "macOS AI Session & File Lifecycle Manager for Codex, Google Antigravity, and DeepSeek Harness",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "ai-sm": "./bin/ai-sm.mjs"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^5.9.3"
+  }
+}
