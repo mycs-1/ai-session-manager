@@ -23,6 +23,7 @@ export interface StateWatchTarget {
 
 export interface WorkspaceWatcherOptions {
   debounceMs?: number;
+  onWorkspaceFileRemoved?: (event: WorkspaceFileEvent) => Promise<void> | void;
   onWorkspaceFileChange: (event: WorkspaceFileEvent) => Promise<void> | void;
   onStateChange: (tool: ToolName, triggerPath: string) => Promise<void> | void;
   onError?: (err: unknown) => void;
@@ -75,6 +76,7 @@ function isInsideRoot(rootDir: string, candidatePath: string): boolean {
 
 export class WorkspaceWatcher {
   private readonly debounceMs: number;
+  private readonly onWorkspaceFileRemoved: WorkspaceWatcherOptions['onWorkspaceFileRemoved'];
   private readonly onWorkspaceFileChange: WorkspaceWatcherOptions['onWorkspaceFileChange'];
   private readonly onStateChange: WorkspaceWatcherOptions['onStateChange'];
   private readonly onError?: (err: unknown) => void;
@@ -94,6 +96,7 @@ export class WorkspaceWatcher {
 
   constructor(options: WorkspaceWatcherOptions) {
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.onWorkspaceFileRemoved = options.onWorkspaceFileRemoved;
     this.onWorkspaceFileChange = options.onWorkspaceFileChange;
     this.onStateChange = options.onStateChange;
     this.onError = options.onError;
@@ -352,6 +355,9 @@ export class WorkspaceWatcher {
       this.polledWorkspaces.delete(key);
       this.polledWorkspaces.set(key, entry);
       const next = this.snapshotWorkspace(entry.ws.workspacePath);
+      for (const rel of entry.snapshot.keys()) {
+        if (!next.has(rel)) this.scheduleWorkspaceFile(key, entry.ws, path.resolve(entry.ws.workspacePath, rel), 'rename');
+      }
       for (const [rel, stamp] of next.entries()) {
         if (entry.snapshot.get(rel) === stamp) continue;
         this.scheduleWorkspaceFile(
@@ -465,7 +471,11 @@ export class WorkspaceWatcher {
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(absPath);
-    } catch {
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        try { await this.onWorkspaceFileRemoved?.({ ...ws, absPath, eventType }); }
+        catch (error) { this.onError?.(error); }
+      }
       return;
     }
 

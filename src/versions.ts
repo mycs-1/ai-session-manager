@@ -19,6 +19,7 @@ import type {
 export interface CaptureSnapshotResult {
   captured: boolean;
   skippedReason?: string;
+  reason?: string;
   file: TrackedFileRecord | null;
   version: FileVersionRecord | null;
   prunedVersions: FileVersionRecord[];
@@ -157,7 +158,7 @@ export class VersionStore {
     const nowIso = this.nowFn().toISOString();
     const status = session.lifecycleState === 'archived' ? 'archived' : 'active';
 
-    if (lstat.size > config.maxVersionFileSizeBytes) {
+    if (config.maxHistoryVersions !== 0 && lstat.size > config.maxVersionFileSizeBytes) {
       const tracked = this.db.upsertTrackedFile({
         tool: session.tool,
         sessionId: session.sessionId,
@@ -188,6 +189,11 @@ export class VersionStore {
       now: nowIso,
     });
 
+    if (config.maxHistoryVersions === 0) {
+      return { captured: false, reason: 'versioning_disabled', skippedReason: 'versioning_disabled',
+        file: tracked, version: null, prunedVersions: [] };
+    }
+
     const latestActive = this.db.getLatestActiveVersion(tracked.id);
     if (latestActive && latestActive.contentHash === contentHash) {
       const pruned = this.pruneExcessVersions(
@@ -201,17 +207,6 @@ export class VersionStore {
         skippedReason: 'unchanged',
         file: tracked,
         version: latestActive,
-        prunedVersions: pruned,
-      };
-    }
-
-    if (config.maxHistoryVersions <= 0) {
-      const pruned = this.pruneExcessVersions(session, tracked, 0, nowIso);
-      return {
-        captured: false,
-        skippedReason: 'versioning_disabled',
-        file: tracked,
-        version: null,
         prunedVersions: pruned,
       };
     }
@@ -267,12 +262,14 @@ export class VersionStore {
       this.db.markVersionPruned(oldest.id, nowIso);
       this.db.recordCleanupAction({
         actionType: 'prune_version',
+        triggerSource: 'rule_auto',
         tool: session.tool,
         sessionId: session.sessionId,
         sourcePath: oldest.snapshotPath,
         targetPath: null,
         status: 'completed',
         detail: {
+          ruleName: `超历史版本上限（保留最近 ${keepLimit} 版）`,
           fileId: file.id,
           relPath: file.relPath,
           versionId: oldest.id,

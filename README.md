@@ -37,8 +37,17 @@
 - **总览**：一眼看清三款软件是否正常、开启/暂停自动清理、立即扫描。
 - **已删对话清理**：专门列出已从软件里删掉但硬盘还留着文件的旧对话，支持按对话勾选或全选，一键移入废纸篓。
 - **全部对话**：查看每条对话目前占了多少空间，支持「按占用空间」排序快速揪出大文件，支持给单个文件加「保护防删」锁和回滚历史版本。
-- **清理记录与撤回**：每条记录显示原始对话名，随时点「还原」找回文件，也可以一键「清除记录」（只清列表不删文件）。
-- **偏好设置**：可视化调整删除等待秒数、保留版本数、永久免删路径规则等。
+- **清理记录与撤回**：每条记录显示原始对话名和明确的操作来源框（**AI 删除** / **用户手动删除** / 具体规则名如 **规则：超历史版本上限**、**规则：删对话自动回收**），支持按软件与来源筛选、一键「还原」找回文件，或一键「清除记录」（只清列表不删文件）。
+- **偏好设置**：可视化开关「开启文件历史版本备份」，调整删除等待秒数、保留版本数、大文件跳过阈值与永久免删路径规则。
+
+### 文件历史版本备份怎么用？
+
+在 AI 反复修改同一份临时文件（草稿、脚本、分析文档等）时，这个功能会自动帮你留底，改坏了随时回退：
+
+1. **自动留底，不无限占空间**：每次文件内容发生实质变化，后台会自动把旧版本存进隐藏快照区，默认保留「当前最新文件 + 最近 3 个历史版本」，超出数量自动清理最旧的一份；超过阈值的大文件（默认 `50 MB`）自动跳过，防止撑爆硬盘。
+2. **怎么查看和恢复旧版本**：点击菜单栏图标 → **「打开管理窗口…」** → **「全部对话」** → 选中对应对话 → 在右侧「关联文件」中点文件旁的 **「历史版本」** 展开 → 点 **「恢复到此版本」** 即可一键还原。
+3. **不想用怎么关闭 / 怎么调份数**：进入 **「偏好设置」** → 关闭 **「开启文件历史版本备份」** 并点「保存设置」即可彻底停止生成新快照（也不再刷出「清理旧版本」记录，同时不影响正常的文件追踪与删对话回收）；开启时可自由调整保留份数（`1～50` 个）与跳过体积上限（`MB`）。
+4. **在哪里看旧版本清理记录**：进入 **「清理记录与撤回」**，系统自动裁剪旧快照时会清晰标注 **`规则：超历史版本上限`**，与「AI 删除」「用户手动删除」一目了然地区分开。
 
 ---
 
@@ -95,6 +104,15 @@ Requires **macOS 14+** and **Node.js 22.19+ / 24+**.
 2. Double-click **`一键安装并自动扫描.command`** (or drag `AI Session Manager.app` into `~/Applications`, open it, and click one-click setup).
    > On first launch, if macOS warns about an unnotarized app, right-click the app and choose **Open** (or allow it in **System Settings → Privacy & Security**).
 3. That's it — it starts automatically at login. Use Codex, Antigravity, and DSH as usual, and click the top menu bar icon whenever you want to open the native management window, inspect disk usage, clean leftovers, or restore files.
+
+### How File Version History Works
+
+When an AI assistant (or you) overwrites the same working file repeatedly, version history acts as an automatic safety net:
+
+1. **Automatic snapshots with a strict cap**: Every time a tracked session file changes, the previous content is saved automatically (keeping the current file + the latest 3 history snapshots by default). Older snapshots beyond the cap are pruned automatically, and large files above the threshold (default `50 MB`) are skipped.
+2. **View & restore any version**: Open the management window → **All Conversations** → select a conversation → expand **Version History** next to a file → click **Restore to this version**.
+3. **Turn it off or customize limits**: Go to **Preferences** → toggle **Enable File Version History Backup** off (stops new snapshots and version-pruning entries while keeping normal session tracking and Trash cleanup intact), or adjust the retention count (`1–50`) and max file size (`MB`).
+4. **Clear provenance in Cleanup History**: Every action in **Cleanup History & Undo** displays a clear source badge (**AI Delete**, **Manual**, or the exact rule such as **Rule: Version Cap Exceeded** / **Rule: Auto-Trash Deleted Chat**), with filters by app and source.
 
 ### Build from Source
 

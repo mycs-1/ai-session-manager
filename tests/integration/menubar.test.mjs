@@ -221,7 +221,7 @@ test('menubar SwiftUI sources expose ZERO technical jargon in visible user-facin
     'sqlite',
     'glob',
     'ipc',
-    '守护进程',
+    '守护进程', 'ai_agent', 'rule_auto', 'user_manual',
   ];
 
   const violations = [];
@@ -270,6 +270,15 @@ test('menubar v2.0.0 exposes plain-Chinese mode/tab/status labels and 5 sidebar 
   assert.match(store, /guard !session\.isTrashed else \{ return false \}/);
   assert.doesNotMatch(views, /if session\.isTrashed/);
   assert.match(models, /struct CleanupActionItem[^}]+let sessionTitle: String\?/);
+  for (const label of ['AI 删除','规则：','用户手动删除','全部来源','规则清理','用户手动','文件被移除']) assert.ok(models.includes('"' + label + '"'));
+  assert.doesNotMatch(models, /规则删除|规则自动/);
+  assert.ok(models.includes('let ruleName: String?'));
+  assert.ok(views.includes('触发规则：') && views.includes('action.ruleName'));
+  assert.ok(views.includes('Toggle("开启文件历史版本备份", isOn: $store.draftEnableHistoryVersions)'));
+  assert.ok(views.includes('if store.draftEnableHistoryVersions'));
+  assert.ok(views.includes('Text(action.sourceBadgeLabel)'));
+  assert.ok(views.includes('store.actionSourceFilter.matches($0.triggerSource)'));
+  assert.ok(views.includes('Button("查看全部记录")'));
   for (const label of ['清除记录', '确认清除', '不会删除电脑或废纸篓里的任何文件']) assert.ok(views.includes(label));
   for (const label of ['未安装', '检测到软件更新，已暂停保护', '追踪中']) {
     assert.ok(models.includes(label), `missing plain-Chinese status phrase: ${label}`);

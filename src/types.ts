@@ -8,11 +8,14 @@ export type ManagementState = 'legacy_unmanaged' | 'managed';
 
 export type LifecycleState = 'active' | 'archived' | 'pending_delete' | 'trashed';
 
-export type TrackedFileStatus = 'active' | 'archived' | 'trashed';
+export type TrackedFileStatus = 'removed' | 'active' | 'archived' | 'trashed';
 
 export type FileReferenceType = 'hook_read' | 'symlink' | 'manual';
 
+export type ActionTriggerSource = 'ai_agent' | 'rule_auto' | 'user_manual';
+
 export type CleanupActionType =
+  | 'external_delete'
   | 'archive'
   | 'restore_archive'
   | 'trash'
@@ -229,8 +232,10 @@ export interface FileReferenceRecord {
 
 export interface CleanupActionRecord {
   sessionTitle?: string | null;
+  ruleName?: string | null;
   id: number;
   actionType: CleanupActionType;
+  triggerSource: ActionTriggerSource;
   tool: ToolName;
   sessionId: string;
   sourcePath: string | null;
@@ -280,8 +285,10 @@ export interface ToolStatusSummary {
 
 export interface RecentActionSummary {
   sessionTitle?: string | null;
+  ruleName?: string | null;
   id: number;
   actionType: CleanupActionType;
+  triggerSource: ActionTriggerSource;
   tool: ToolName;
   sessionId: string;
   sourcePath: string | null;

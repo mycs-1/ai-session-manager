@@ -193,6 +193,10 @@ function clampNonNegativeInt(value: unknown, fallback: number): number {
   return Math.max(0, Math.floor(value));
 }
 
+function clampHistoryLimit(value: unknown, fallback: number): number {
+  return Math.min(50, clampNonNegativeInt(value, fallback));
+}
+
 function clampPositiveInt(value: unknown, fallback: number, min = 1): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.floor(value));
@@ -273,7 +277,7 @@ export function mergeGlobalConfig(
     auditLogPath,
     daemonLogPath,
     deleteCooldownSec: clampNonNegativeInt(patch.deleteCooldownSec, base.deleteCooldownSec),
-    maxHistoryVersions: clampNonNegativeInt(patch.maxHistoryVersions, base.maxHistoryVersions),
+    maxHistoryVersions: clampHistoryLimit(patch.maxHistoryVersions, base.maxHistoryVersions),
     maxVersionFileSizeBytes: clampPositiveInt(
       patch.maxVersionFileSizeBytes,
       base.maxVersionFileSizeBytes,
@@ -372,7 +376,7 @@ export function resolveConfig(
       projectCfg?.deleteCooldownSec,
       globalConfig.deleteCooldownSec,
     ),
-    maxHistoryVersions: clampNonNegativeInt(
+    maxHistoryVersions: clampHistoryLimit(
       projectCfg?.maxHistoryVersions,
       globalConfig.maxHistoryVersions,
     ),

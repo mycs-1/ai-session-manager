@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type {
+  ActionTriggerSource,
   CleanupActionRecord,
   CleanupActionStatus,
   CleanupActionType,
@@ -16,6 +17,18 @@ import type {
   TrackedFileRecord,
   TrackedFileStatus,
 } from './types.js';
+
+function defaultRuleName(type: CleanupActionType, source: ActionTriggerSource | undefined): string | null {
+  if (source !== 'rule_auto') return null;
+  switch (type) {
+    case 'prune_version': return '超历史版本上限';
+    case 'archive': return '归档对话自动收纳';
+    case 'restore_archive': return '取消归档自动还原';
+    case 'trash': return '删对话自动回收';
+    case 'dry_run_plan': return '只检查不删除预览';
+    default: return null;
+  }
+}
 
 export interface UpsertToolInput {
   tool: ToolName;
@@ -86,6 +99,7 @@ export interface AddFileVersionInput {
 }
 
 export interface RecordCleanupActionInput {
+  triggerSource?: ActionTriggerSource;
   actionType: CleanupActionType;
   tool: ToolName;
   sessionId: string;
@@ -738,7 +752,7 @@ export class RegistryDB {
       );
       for (const f of files) {
         const nextAbs = path.join(newBaseDir, ...f.relPath.split('/'));
-        stmt.run(nextAbs, status, ts, f.id);
+        stmt.run(nextAbs, f.status === 'removed' ? 'removed' : status, ts, f.id);
       }
     });
   }
@@ -893,10 +907,17 @@ export class RegistryDB {
   // --- cleanup_actions ---
 
   private mapCleanupAction(row: DbRow): CleanupActionRecord {
+    const detail = JSON.parse(asNullableString(row.detail_json) ?? 'null');
+    const source = detail?.triggerSource;
+    const manual = detail?.scope === 'legacy_orphan' || ['restore_archive', 'restore_version', 'restore_trash'].includes(asString(row.action_type));
+    const triggerSource = source === 'rule_auto' || source === 'ai_agent' || source === 'user_manual' ? source : manual ? 'user_manual' : 'rule_auto';
+    const actionType = asString(row.action_type) as CleanupActionType;
     return {
+      triggerSource,
+      ruleName: typeof detail?.ruleName === 'string' && detail.ruleName.trim() ? detail.ruleName : defaultRuleName(actionType, triggerSource),
       id: asNumber(row.id),
       sessionTitle: asNullableString(row.session_title),
-      actionType: asString(row.action_type) as CleanupActionType,
+      actionType,
       tool: asString(row.tool) as ToolName,
       sessionId: asString(row.session_id),
       sourcePath: asNullableString(row.source_path),
@@ -911,7 +932,7 @@ export class RegistryDB {
   recordCleanupAction(input: RecordCleanupActionInput): CleanupActionRecord {
     const ts = input.createdAt ?? nowIso();
     const title = input.detail?.sessionTitle ?? this.getSession(input.tool, input.sessionId)?.title;
-    const detailJson = title ? JSON.stringify({ ...input.detail, sessionTitle: title }) : input.detail ? JSON.stringify(input.detail) : null;
+    const detailJson = JSON.stringify({ ruleName: defaultRuleName(input.actionType, input.triggerSource), ...input.detail, ...(title ? { sessionTitle: title } : {}), triggerSource: input.triggerSource });
     const res = this.db
       .prepare(
         `INSERT INTO cleanup_actions (

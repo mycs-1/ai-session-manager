@@ -583,7 +583,7 @@ test('SessionManagerDaemon v2 IPC (get_config, update_config, scan_legacy_orphan
   const badPatches = [
     { deleteCooldownSec: -1 },
     { deleteCooldownSec: 9999 },
-    { maxHistoryVersions: 0 },
+    { maxHistoryVersions: -1 },
     { maxHistoryVersions: 51 },
     { maxVersionFileSizeBytes: 512 },
     { mode: 'turbo' },
@@ -599,6 +599,11 @@ test('SessionManagerDaemon v2 IPC (get_config, update_config, scan_legacy_orphan
     assert.equal(res.ok, false, `patch ${JSON.stringify(patch)} must be rejected`);
   }
   assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).deleteCooldownSec, 15);
+
+  const disabled = await sendIpcRequest(sockPath, { cmd: 'update_config', patch: { maxHistoryVersions: 0 } });
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.data.config.maxHistoryVersions, 0);
+  assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).maxHistoryVersions, 0);
 
   // Valid patch persists atomically and hot-reloads
   const upd = await sendIpcRequest(sockPath, {

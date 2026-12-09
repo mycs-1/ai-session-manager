@@ -2889,6 +2889,7 @@ export class LegacyOrphanScanner {
           if (this.db) {
             const action = this.db.recordCleanupAction({
               actionType: 'trash',
+              triggerSource: 'user_manual',
               tool: selTool,
               sessionId: sel.sessionId,
               sourcePath: realPath,

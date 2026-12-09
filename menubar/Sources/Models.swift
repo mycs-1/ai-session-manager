@@ -179,6 +179,7 @@ enum Formatters {
         switch actionType {
         case "archive": return "自动归档"
         case "restore_archive": return "恢复归档"
+        case "external_delete": return "文件被移除"
         case "trash": return "移入废纸篓"
         case "restore_trash": return "已还原"
         case "prune_version": return "清理旧版本"
@@ -524,6 +525,20 @@ struct FileVersionItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+enum ActionTriggerSource: String, Codable, CaseIterable, Identifiable, Sendable {
+    case aiAgent = "ai_agent", ruleAuto = "rule_auto", userManual = "user_manual"
+    var id: Self { self }
+}
+
+enum ActionSourceFilter: String, CaseIterable, Identifiable {
+    case all = "全部来源", ai = "AI 删除", rule = "规则清理", manual = "用户手动"
+    var id: Self { self }
+    func matches(_ source: ActionTriggerSource) -> Bool {
+        self == .all || (self == .ai && source == .aiAgent) ||
+        (self == .rule && source == .ruleAuto) || (self == .manual && source == .userManual)
+    }
+}
+
 struct CleanupActionItem: Codable, Equatable, Identifiable, Sendable {
     let id: Int
     let actionType: String
@@ -533,9 +548,32 @@ struct CleanupActionItem: Codable, Equatable, Identifiable, Sendable {
     let sourcePath: String?
     let targetPath: String?
     let status: String
+    let ruleName: String?
     let detailJson: String?
     let createdAt: String
     let revertedAt: String?
+    private let recordedSource: String?
+    enum CodingKeys: String, CodingKey {
+        case id, actionType, tool, sessionId, sessionTitle, sourcePath, targetPath, status, ruleName, detailJson, createdAt, revertedAt
+        case recordedSource = "triggerSource"
+    }
+    var triggerSource: ActionTriggerSource {
+        if let recordedSource, let value = ActionTriggerSource(rawValue: recordedSource) { return value }
+        if ["restore_archive", "restore_trash", "restore_version"].contains(actionType) { return .userManual }
+        if let detailJson, let detail = try? JSONSerialization.jsonObject(with: Data(detailJson.utf8)) as? [String: Any],
+           detail["scope"] as? String == "legacy_orphan" { return .userManual }
+        return .ruleAuto
+    }
+    var sourceBadgeLabel: String {
+        let deletion = actionType == "trash" || actionType == "external_delete"
+        switch triggerSource {
+        case .aiAgent: return deletion ? "AI 删除" : "AI 触发"
+        case .ruleAuto:
+            let fullName = ruleName ?? actionLabel
+            return "规则：" + String(fullName.prefix { $0 != "（" })
+        case .userManual: return deletion ? "用户手动删除" : "用户手动"
+        }
+    }
 
     var actionLabel: String { Formatters.actionLabel(actionType) }
     var statusLabel: String { Formatters.actionStatusLabel(status) }

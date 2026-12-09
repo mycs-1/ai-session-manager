@@ -33,6 +33,79 @@ import { applyManagedBlock, removeManagedBlock } from '../../dist/rules-sync.js'
 import { SessionManagerDaemon } from '../../dist/daemon/daemon.js';
 import { createPrng, makeTempDir, rmTempDir, snapshotTree } from '../helpers/prng.mjs';
 
+test('property: cleanup history keeps its source across mixed operations (120 trials)', async t => {
+  const root = makeTempDir('aism-source-');
+  t.after(() => rmTempDir(root));
+  const cm = new ConfigManager({homeDir: root, appDataDir: path.join(root,'data'), overrides: {mode:'enforce', maxHistoryVersions:1}});
+  const db = new RegistryDB(':memory:');
+  t.after(() => db.close());
+  let clock = Date.parse('2026-12-09T10:00:00Z');
+  const engine = new LifecycleEngine({configManager:cm, db, now:() => new Date(clock),
+    trash:new TrashService(new SandboxTrashBackend(path.join(root,'trash')))});
+  const agyDir = path.join(root,'antigravity');
+  fs.mkdirSync(agyDir);
+  const summaries = new DatabaseSync(path.join(agyDir,'conversation_summaries.db'));
+  summaries.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT); INSERT INTO conversation_summaries VALUES ('live','Live')");
+  summaries.close();
+  const scanner = new LegacyOrphanScanner({configManager:cm, db, trash:engine.trash, homeDir:root,
+    antigravityDataDir:agyDir, antigravityRpcListIds:async()=>new Set(['live']), isLockHeld:async()=>false});
+  const rng = createPrng(20261209);
+  const project = path.join(root,'project');
+  fs.mkdirSync(project);
+  for (let i=0; i<120; ++i) {
+    const key = {tool:rng.pick(['codex','dsh']), sessionId:'source-'+i};
+    const {session} = engine.provisionSession({...key,cwd:project});
+    const file = path.join(session.workspacePath,'notes');
+    const write = value => { fs.writeFileSync(file,value); engine.registerFile(key.tool,key.sessionId,file); };
+    for (let j=0; j<4; j++) write(String(j));
+    const running = rng.bool();
+    db.updateSession(key.tool,key.sessionId,{isRunning:running});
+    await engine.handleEvent({...key,type:'file_read',filePath:file});
+    const delay = rng.pick([0,14999,15000,15001,30000]);
+    clock += delay;
+    fs.unlinkSync(file);
+    assert.ok(engine.handleTrackedFileRemoved(key.tool,key.sessionId,file));
+    assert.equal(engine.handleTrackedFileRemoved(key.tool,key.sessionId,file),null);
+    write('back');
+    db.updateSession(key.tool,key.sessionId,{isRunning:false});
+    const stamp = new Date(clock).toISOString();
+    const current = () => db.getSession(key.tool,key.sessionId);
+    const archive = engine.executeArchive(current(),stamp);
+    const manual = rng.bool();
+    if (manual) await engine.restoreAction(archive.id);
+    else engine.executeUnarchive(current(),stamp);
+    const [trashed] = await engine.executeTrashSession(current(),cm.resolveForProject(project),[],stamp);
+    await engine.restoreAction(trashed.id);
+    const legacy = rng.pick(['archive','restore_archive','restore_trash','restore_version','trash']);
+    const orphan = rng.bool();
+    const old = db.recordCleanupAction({...key,actionType:legacy,status:'completed'});
+    db.db.prepare('UPDATE cleanup_actions SET detail_json=? WHERE id=?').run(orphan?'{"scope":"legacy_orphan"}':null,old.id);
+    const orphanId = 'old-' + i;
+    const brain = path.join(agyDir,'brain',orphanId);
+    fs.mkdirSync(brain,{recursive:true});
+    fs.writeFileSync(path.join(brain,'notes'),'old');
+    const cleaned = await scanner.trashLegacyItems([{tool:'antigravity',sessionId:orphanId,paths:[brain]}]);
+    assert.equal(cleaned.trashedCount,1);
+    assert.equal(cleaned.actions[0].triggerSource,'user_manual');
+    const rows = db.listCleanupActions(key);
+    assert.ok(rows.some(r=>r.actionType==='prune_version'));
+    for (const r of rows) {
+      const expected = r.id === old.id ? (orphan || legacy.startsWith('restore_') ? 'user_manual':'rule_auto') :
+        r.actionType === 'external_delete' ? (running || delay<=15000 ? 'ai_agent':'user_manual') :
+        r.actionType === 'restore_trash' || (manual && r.actionType === 'restore_archive') ? 'user_manual':'rule_auto';
+      assert.equal(r.triggerSource,expected);
+      if (expected === 'rule_auto') {
+        const name = {archive: '归档对话自动收纳', restore_archive: '取消归档自动还原',
+          trash: '删对话自动回收', prune_version: '超历史版本上限（保留最近 1 版）'}[r.actionType];
+        assert.ok(name);
+        assert.equal(r.ruleName, name);
+        if (r.id !== old.id) assert.equal(JSON.parse(r.detailJson).ruleName, name);
+      }
+      if (r.id !== old.id) assert.equal(JSON.parse(r.detailJson).triggerSource,expected);
+    }
+  }
+});
+
 test('property: bulk enrollment respects filter, restore protection and absent directories (120 trials)', t => {
   const root = makeTempDir('aism-adopt-');
   t.after(() => rmTempDir(root));
@@ -174,6 +247,57 @@ function sha256(buf) {
 // ============================================================================
 // Property 1: Version Count & Content Hash Invariant (150 seeded trials)
 // ============================================================================
+test('property: disabling snapshots keeps tracking; enabling restores the exact cap and rule (120 trials)', t => {
+  const root = makeTempDir('aism-version-switch-');
+  t.after(() => rmTempDir(root));
+  const db = new RegistryDB(':memory:');
+  t.after(() => db.close());
+  const cm = new ConfigManager({homeDir: root, appDataDir: path.join(root, 'data'), overrides: {mode: 'enforce'}});
+  const engine = new LifecycleEngine({configManager: cm, db});
+  const store = new VersionStore(db);
+  const rng = createPrng(0x340912);
+  for (let i = 0; i < 120; i++) {
+    const key = {tool: 'codex', sessionId: 'toggle-' + i};
+    const {session} = engine.provisionSession({...key, cwd: root});
+    const file = path.join(session.workspacePath, 'notes');
+    const dir = store.getVersionsDir(session, 'notes');
+    const capture = (n, bytes) => store.captureSnapshot(session, file, {
+      maxHistoryVersions: n, maxVersionFileSizeBytes: bytes
+    });
+    for (let j = rng.int(2, 8); j > 0; j--) {
+      const body = 'x'.repeat(j) + rng.int(1, 999);
+      fs.writeFileSync(file, body);
+      const result = capture(0, 1);
+      assert.equal(result.captured, false);
+      assert.equal(result.reason, 'versioning_disabled');
+      const tracked = db.getTrackedFileByRelPath(key.tool, key.sessionId, 'notes');
+      assert.equal(tracked.contentHash, sha256(Buffer.from(body)));
+      assert.equal(tracked.sizeBytes, body.length);
+      assert.equal(tracked.status, 'active');
+      assert.equal(fs.existsSync(dir), false);
+      assert.equal(db.listFileVersions(tracked.id).length, 0);
+    }
+    assert.equal(db.listCleanupActions(key).length, 0);
+    const cap = rng.int(1, 10);
+    for (let j = 0; j < cap + 2; j++) {
+      fs.writeFileSync(file, String(j));
+      assert.equal(capture(cap, 64).captured, true);
+    }
+    assert.equal(capture(0, 64).reason, 'versioning_disabled');
+    assert.equal(fs.readdirSync(dir).length, cap);
+    const rows = db.listCleanupActions(key);
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.actionType, 'prune_version');
+      assert.equal(row.triggerSource, 'rule_auto');
+      assert.equal(row.ruleName, '超历史版本上限（保留最近 ' + cap + ' 版）');
+      assert.equal(JSON.parse(row.detailJson).ruleName, row.ruleName);
+      db.db.prepare('UPDATE cleanup_actions SET detail_json=NULL WHERE id=?').run(row.id);
+      assert.equal(db.getCleanupActionById(row.id).ruleName, '超历史版本上限');
+    }
+  }
+});
+
 test('property: VersionStore active history NEVER exceeds maxHistoryVersions and matches exact latest K distinct consecutive hashes (150 trials)', (t) => {
   const root = makeTempDir('aism-prop-ver-');
   t.after(() => rmTempDir(root));
@@ -1365,7 +1489,7 @@ test('property: Daemon update_config rejects invalid/tampering patches with zero
       const badKind = prng.int(0, 8);
       const badPatch =
         badKind === 0 ? { deleteCooldownSec: prng.bool() ? -1 : 3601 } :
-        badKind === 1 ? { maxHistoryVersions: prng.bool() ? 0 : 51 } :
+        badKind === 1 ? { maxHistoryVersions: prng.bool() ? -1 : 51 } :
         badKind === 2 ? { maxVersionFileSizeBytes: prng.int(0, 1023) } :
         badKind === 3 ? { mode: 'invalid_mode' } :
         badKind === 4 ? { protectedGlobs: ['valid/**', ''] } :
@@ -1703,6 +1827,7 @@ test('property B: repeated trashLegacyItems + restoreAction cycles are byte-loss
       const res = await scanner.trashLegacyItems([
         { tool: 'antigravity', sessionId: orphanId, paths: [brain, pb] },
       ]);
+      assert.ok(res.actions.every(row => row.triggerSource === 'user_manual'));
       assert.equal(res.trashedCount, 2, `trial ${trial} round ${round}: both items must trash`);
       assert.equal(fs.existsSync(brain), false);
       assert.equal(fs.existsSync(pb), false);

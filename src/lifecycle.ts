@@ -14,6 +14,7 @@ import { listWorkspaceFilesRecursive, StorageManager } from './storage.js';
 import { pathExistsOrSymlink, TrashService } from './trash.js';
 import {
   ALL_TOOLS,
+  type ActionTriggerSource,
   type AdapterEvent,
   type AdoptAllResult,
   type AuditEntry,
@@ -118,6 +119,27 @@ export class LifecycleEngine {
   readonly trash: TrashService;
   readonly audit: AuditLogger;
   private readonly nowFn: () => Date;
+  private readonly recentAiActivityBySession = new Map<string, number>();
+  private readonly trashInProgress = new Set<string>();
+
+  handleTrackedFileRemoved(tool: ToolName, sessionId: string, absPath: string): CleanupActionRecord | null {
+    const key = tool + ':' + sessionId;
+    const session = this.db.getSession(tool, sessionId);
+    if (this.trashInProgress.has(key) || session?.managementState !== 'managed' || !session.workspacePath) return null;
+    const rel = path.relative(session.workspacePath, absPath);
+    if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return null;
+    const now = this.nowFn();
+    return this.db.transaction(() => {
+      const file = this.db.getTrackedFileByRelPath(tool, sessionId, rel);
+      if (file?.status !== 'active' || file.absPath !== absPath) return null;
+      const last = this.recentAiActivityBySession.get(key) ?? -Infinity;
+      this.db.updateTrackedFileStatus(file.id, 'removed', undefined, now.toISOString());
+      return this.db.recordCleanupAction({ tool, sessionId, sourcePath: absPath, status: 'completed',
+        actionType: 'external_delete', createdAt: now.toISOString(),
+        triggerSource: session.isRunning || now.getTime() - last <= 15_000 ? 'ai_agent' : 'user_manual' });
+    });
+  }
+
   private readonly onAlert?: (alert: LifecycleAlert) => void | Promise<void>;
 
   constructor(options: LifecycleEngineOptions) {
@@ -312,6 +334,7 @@ export class LifecycleEngine {
     if (effectiveMode !== 'enforce') {
       const planned = this.db.recordCleanupAction({
         actionType: 'dry_run_plan',
+        triggerSource: 'rule_auto',
         tool: params.tool,
         sessionId: params.sessionId,
         sourcePath: null,
@@ -587,6 +610,16 @@ export class LifecycleEngine {
    * Handles real-time events from hooks (Codex, Antigravity) or bridge plugins (DSH Cordis).
    */
   async handleEvent(event: AdapterEvent): Promise<EventHandleResult> {
+    if (['session_start', 'session_active', 'file_write', 'file_read'].includes(event.type)) {
+      const now = this.nowFn().getTime();
+      for (const [key, time] of this.recentAiActivityBySession) {
+        if (now - time <= 15_000) break;
+        this.recentAiActivityBySession.delete(key);
+      }
+      const key = event.tool + ':' + event.sessionId;
+      this.recentAiActivityBySession.delete(key);
+      this.recentAiActivityBySession.set(key, now);
+    }
     const nowIso = event.timestamp ?? this.nowFn().toISOString();
     const toolRecord = this.db.getTool(event.tool);
     const circuitOpen = toolRecord?.circuitOpen ?? false;
@@ -1060,6 +1093,7 @@ export class LifecycleEngine {
           );
           const planned = this.db.recordCleanupAction({
             actionType: 'dry_run_plan',
+            triggerSource: 'rule_auto',
             tool,
             sessionId: snap.sessionId,
             sourcePath: null,
@@ -1124,6 +1158,7 @@ export class LifecycleEngine {
         } else {
           const planned = this.db.recordCleanupAction({
             actionType: 'dry_run_plan',
+            triggerSource: 'rule_auto',
             tool,
             sessionId: snap.sessionId,
             sourcePath: existing.workspacePath ?? existing.archivePath,
@@ -1172,6 +1207,7 @@ export class LifecycleEngine {
             : null;
           const planned = this.db.recordCleanupAction({
             actionType: 'dry_run_plan',
+            triggerSource: 'rule_auto',
             tool,
             sessionId: snap.sessionId,
             sourcePath: updated.workspacePath,
@@ -1196,6 +1232,7 @@ export class LifecycleEngine {
             : null;
           const planned = this.db.recordCleanupAction({
             actionType: 'dry_run_plan',
+            triggerSource: 'rule_auto',
             tool,
             sessionId: snap.sessionId,
             sourcePath: updated.archivePath,
@@ -1261,6 +1298,7 @@ export class LifecycleEngine {
         if (effectiveMode === 'dry_run') {
           const planned = this.db.recordCleanupAction({
             actionType: 'dry_run_plan',
+            triggerSource: 'rule_auto',
             tool,
             sessionId: session.sessionId,
             sourcePath: session.archivePath ?? session.workspacePath,
@@ -1309,6 +1347,7 @@ export class LifecycleEngine {
           : null;
         const planned = this.db.recordCleanupAction({
           actionType: 'dry_run_plan',
+          triggerSource: 'rule_auto',
           tool,
           sessionId: session.sessionId,
           sourcePath: currentDir ?? session.archivePath ?? session.workspacePath,
@@ -1329,13 +1368,13 @@ export class LifecycleEngine {
         });
         summary.plannedActions.push(planned);
       } else {
-        const actions = await this.executeTrashSession(
-          session,
-          resolved,
-          verification.signals,
-          nowIso,
-        );
-        summary.executedActions.push(...actions);
+        const key = session.tool + ':' + session.sessionId;
+        if (this.trashInProgress.has(key)) continue;
+        this.trashInProgress.add(key);
+        try {
+          const actions = await this.executeTrashSession(session, resolved, verification.signals, nowIso);
+          summary.executedActions.push(...actions);
+        } finally { this.trashInProgress.delete(key); }
       }
     }
   }
@@ -1419,6 +1458,7 @@ export class LifecycleEngine {
 
     const action = this.db.recordCleanupAction({
       actionType: 'archive',
+      triggerSource: 'rule_auto',
       tool: session.tool,
       sessionId: session.sessionId,
       sourcePath: moved.sourcePath,
@@ -1440,7 +1480,7 @@ export class LifecycleEngine {
     return action;
   }
 
-  private executeUnarchive(session: SessionRecord, nowIso: string): CleanupActionRecord | null {
+  private executeUnarchive(session: SessionRecord, nowIso: string, triggerSource: ActionTriggerSource = 'rule_auto'): CleanupActionRecord | null {
     if (session.lifecycleState === 'active' && !session.archivePath) {
       return null;
     }
@@ -1487,6 +1527,7 @@ export class LifecycleEngine {
 
     const action = this.db.recordCleanupAction({
       actionType: 'restore_archive',
+      triggerSource,
       tool: session.tool,
       sessionId: session.sessionId,
       sourcePath: moved.sourcePath,
@@ -1583,6 +1624,7 @@ export class LifecycleEngine {
     if (!classification.sessionAllowed) {
       const skipped = this.db.recordCleanupAction({
         actionType: 'trash',
+        triggerSource: 'rule_auto',
         tool: session.tool,
         sessionId: session.sessionId,
         sourcePath: currentDir,
@@ -1645,7 +1687,7 @@ export class LifecycleEngine {
           tool: session.tool,
           sessionId: session.sessionId,
         })) {
-          this.db.updateTrackedFileStatus(f.id, 'trashed', undefined, nowIso);
+          if (f.status !== 'removed') this.db.updateTrackedFileStatus(f.id, 'trashed', undefined, nowIso);
         }
         this.db.updateSession(session.tool, session.sessionId, {
           lifecycleState: 'trashed',
@@ -1659,6 +1701,7 @@ export class LifecycleEngine {
       if (!trashRes) return actions;
       const action = this.db.recordCleanupAction({
         actionType: 'trash',
+        triggerSource: 'rule_auto',
         tool: session.tool,
         sessionId: session.sessionId,
         sourcePath: currentDir,
@@ -1684,6 +1727,7 @@ export class LifecycleEngine {
     for (const blocked of classification.blockedFiles) {
       const skipped = this.db.recordCleanupAction({
         actionType: 'trash',
+        triggerSource: 'rule_auto',
         tool: session.tool,
         sessionId: session.sessionId,
         sourcePath: blocked.absPath,
@@ -1724,6 +1768,7 @@ export class LifecycleEngine {
       this.db.updateTrackedFileStatus(item.file.id, 'trashed', undefined, nowIso);
       const action = this.db.recordCleanupAction({
         actionType: 'trash',
+        triggerSource: 'rule_auto',
         tool: session.tool,
         sessionId: session.sessionId,
         sourcePath: item.absPath,
@@ -1804,6 +1849,7 @@ export class LifecycleEngine {
 
       const restoreActionRecord = this.db.recordCleanupAction({
         actionType: 'restore_trash',
+        triggerSource: 'user_manual',
         tool: action.tool,
         sessionId: action.sessionId,
         sourcePath: action.targetPath,
@@ -1911,7 +1957,7 @@ export class LifecycleEngine {
       if (!session) {
         throw new Error(`Session ${action.tool}/${action.sessionId} not found for archive action ${actionId}`);
       }
-      const unarchived = this.executeUnarchive(session, nowIso);
+      const unarchived = this.executeUnarchive(session, nowIso, 'user_manual');
       return {
         kind: 'action',
         restoredPaths: unarchived?.targetPath ? [unarchived.targetPath] : [],
@@ -1978,7 +2024,7 @@ export class LifecycleEngine {
     }
 
     if (session.lifecycleState === 'archived') {
-      const action = this.executeUnarchive(session, nowIso);
+      const action = this.executeUnarchive(session, nowIso, 'user_manual');
       const collided = Boolean(
         action?.detailJson && (JSON.parse(action.detailJson) as { collided?: boolean }).collided,
       );
@@ -2052,6 +2098,7 @@ export class LifecycleEngine {
     const nowIso = this.nowFn().toISOString();
     const action = this.db.recordCleanupAction({
       actionType: 'restore_version',
+      triggerSource: 'user_manual',
       tool: result.file.tool,
       sessionId: result.file.sessionId,
       sourcePath: result.version.snapshotPath,
@@ -2143,6 +2190,8 @@ export class LifecycleEngine {
     const recentActions = this.db.listCleanupActions({ limit: 10 }).map((a) => ({
       id: a.id,
       actionType: a.actionType,
+      triggerSource: a.triggerSource,
+      ruleName: a.ruleName,
       tool: a.tool,
       sessionId: a.sessionId,
       sessionTitle: a.sessionTitle,

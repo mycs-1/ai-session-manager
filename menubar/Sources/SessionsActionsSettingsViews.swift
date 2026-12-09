@@ -471,8 +471,10 @@ struct ActionsView: View {
 
 
     private var filteredActions: [CleanupActionItem] {
-        if store.actionToolFilter == .all { return store.actions }
-        return store.actions.filter { $0.tool.lowercased() == store.actionToolFilter.rawValue }
+        store.actions.filter {
+            (store.actionToolFilter == .all || $0.tool.lowercased() == store.actionToolFilter.rawValue) &&
+            store.actionSourceFilter.matches($0.triggerSource)
+        }
     }
 
     var body: some View {
@@ -482,6 +484,10 @@ struct ActionsView: View {
                     .font(.title3.weight(.semibold))
 
                 Spacer()
+
+                Picker("来源筛选", selection: $store.actionSourceFilter) {
+                    ForEach(ActionSourceFilter.allCases) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().fixedSize()
 
                 MuseSegmentedControl(label: "软件筛选", options: ToolFilter.allCases, selection: $store.actionToolFilter, title: \.allToolsTitle)
 
@@ -502,7 +508,8 @@ struct ActionsView: View {
 
                 Button(store.isClearingActions ? "清除中…" : "清除记录") { store.confirmClear = true }
                     .buttonStyle(MuseSecondaryButtonStyle())
-                    .disabled(filteredActions.isEmpty || store.isLoadingActions || store.isClearingActions)
+                    .help(store.actionSourceFilter == .all ? "清除当前软件的记录" : "选择全部来源后可清除记录")
+                    .disabled(store.actionSourceFilter != .all || filteredActions.isEmpty || store.isLoadingActions || store.isClearingActions)
                     .alert("确认清除 \(filteredActions.count) 条清理记录？", isPresented: $store.confirmClear) {
                         Button("取消", role: .cancel) {}
                         Button("确认清除", role: .destructive) { Task { await store.clearActions() } }
@@ -531,11 +538,11 @@ struct ActionsView: View {
                     Image(systemName: "clock")
                         .font(.system(size: 28))
                         .foregroundStyle(Theme.textSecondary)
-                    let filtered = store.actionToolFilter != .all && !store.actions.isEmpty
+                    let filtered = !store.actions.isEmpty
                     if filtered {
-                        Button("查看全部软件") { store.actionToolFilter = .all }.buttonStyle(MuseSecondaryButtonStyle())
+                        Button("查看全部记录") { store.actionToolFilter = .all; store.actionSourceFilter = .all }.buttonStyle(MuseSecondaryButtonStyle())
                     }
-                    Text(filtered ? "当前软件暂无清理记录" : "暂无清理记录")
+                    Text(filtered ? "没有符合条件的记录" : "暂无清理记录")
                         .font(.headline)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -576,6 +583,16 @@ private struct ActionHistoryRow: View {
                 HStack(spacing: 8) {
                     Text(action.sessionTitle.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? String(action.sessionId.prefix(8)))
                         .font(.callout.weight(.medium)).lineLimit(1)
+                    Text(action.sourceBadgeLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(action.triggerSource == .aiAgent ? Theme.statusWarning.opacity(0.12) :
+                            action.triggerSource == .ruleAuto ? Theme.accentSubtle : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(action.triggerSource == .aiAgent ?
+                            Theme.statusWarning.opacity(0.6) : Theme.borderSubtle))
+                        .fixedSize()
+                        .help(action.triggerSource == .ruleAuto ? "触发规则：\(action.ruleName ?? action.actionLabel)" : action.sourceBadgeLabel)
                     Text(action.actionLabel).font(.caption)
                     Text(Formatters.toolDisplayName(action.tool)).font(.caption)
                     Circle().fill(statusTint).frame(width: 6, height: 6)
@@ -672,23 +689,36 @@ struct SettingsView: View {
 
                         Divider().overlay(Theme.borderSubtle)
 
-                        settingNumberRow(
-                            title: "同一个文件最多保留几个历史版本",
-                            unit: "个",
-                            value: $store.draftMaxHistoryVersions,
-                            range: 1...50,
-                            step: 1
-                        )
+                        HStack {
+                            Text("开启文件历史版本备份")
+                                .font(.body)
+                            Spacer()
+                            Toggle("开启文件历史版本备份", isOn: $store.draftEnableHistoryVersions)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                        }
 
-                        Divider().overlay(Theme.borderSubtle)
+                        if store.draftEnableHistoryVersions {
+                            Divider().overlay(Theme.borderSubtle)
 
-                        settingNumberRow(
-                            title: "超过多大的文件跳过历史备份",
-                            unit: "MB",
-                            value: $store.draftMaxVersionFileSizeMB,
-                            range: 1...2048,
-                            step: 10
-                        )
+                            settingNumberRow(
+                                title: "同一个文件最多保留几个历史版本",
+                                unit: "个",
+                                value: $store.draftMaxHistoryVersions,
+                                range: 1...50,
+                                step: 1
+                            )
+
+                            Divider().overlay(Theme.borderSubtle)
+
+                            settingNumberRow(
+                                title: "超过多大的文件跳过历史备份",
+                                unit: "MB",
+                                value: $store.draftMaxVersionFileSizeMB,
+                                range: 1...2048,
+                                step: 10
+                            )
+                        }
 
                         Divider().overlay(Theme.borderSubtle)
 
@@ -762,7 +792,7 @@ struct SettingsView: View {
                             Task {
                                 await store.saveSettings(
                                     deleteCooldownSec: store.draftDeleteCooldownSec,
-                                    maxHistoryVersions: store.draftMaxHistoryVersions,
+                                    maxHistoryVersions: store.historyLimitToSave,
                                     maxVersionFileSizeMB: store.draftMaxVersionFileSizeMB,
                                     autoPruneCleanWorktrees: store.draftAutoPruneCleanWorktrees
                                 )

@@ -88,6 +88,7 @@ final class AppStore: ObservableObject {
 
     // Actions tab
     @Published var actions: [CleanupActionItem] = []
+    @Published var actionSourceFilter: ActionSourceFilter = .all
     @Published var actionToolFilter: ToolFilter = .all
     @Published var confirmClear = false
     @Published var isLoadingActions = false
@@ -97,7 +98,9 @@ final class AppStore: ObservableObject {
     // Settings tab
     @Published var config: AppGlobalConfig?
     @Published var draftDeleteCooldownSec = 15
+    @Published var draftEnableHistoryVersions = true
     @Published var draftMaxHistoryVersions = 3
+    var historyLimitToSave: Int { draftEnableHistoryVersions ? draftMaxHistoryVersions : 0 }
     @Published var draftMaxVersionFileSizeMB = 50
     @Published var draftProtectedRules: [String] = []
     @Published var draftNewRuleInput = ""
@@ -611,7 +614,7 @@ final class AppStore: ObservableObject {
         let currentMB = max(1, Int(cfg.maxVersionFileSizeBytes / (1024 * 1024)))
         return !draftNewRuleInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || draftDeleteCooldownSec != cfg.deleteCooldownSec
-            || draftMaxHistoryVersions != cfg.maxHistoryVersions
+            || historyLimitToSave != cfg.maxHistoryVersions
             || draftMaxVersionFileSizeMB != currentMB
             || draftProtectedRules != cfg.protectedGlobs
             || draftAutoPruneCleanWorktrees != cfg.codex.autoPruneCleanWorktrees
@@ -620,7 +623,13 @@ final class AppStore: ObservableObject {
     func hydrateSettingsDraft() {
         guard let cfg = config else { return }
         draftDeleteCooldownSec = cfg.deleteCooldownSec
-        draftMaxHistoryVersions = cfg.maxHistoryVersions
+        draftEnableHistoryVersions = cfg.maxHistoryVersions > 0
+        if draftEnableHistoryVersions {
+            draftMaxHistoryVersions = cfg.maxHistoryVersions
+        } else if let remembered = UserDefaults.standard.object(forKey: "lastHistoryLimit") as? Int,
+                  (1...50).contains(remembered) {
+            draftMaxHistoryVersions = remembered
+        }
         draftMaxVersionFileSizeMB = max(1, Int(cfg.maxVersionFileSizeBytes / (1024 * 1024)))
         draftProtectedRules = cfg.protectedGlobs
         draftAutoPruneCleanWorktrees = cfg.codex.autoPruneCleanWorktrees
@@ -664,8 +673,8 @@ final class AppStore: ObservableObject {
             settingsFeedback = BannerMessage(text: "等待时间需在 0 到 3600 秒之间。", isError: true)
             return
         }
-        guard (1...50).contains(maxHistoryVersions) else {
-            settingsFeedback = BannerMessage(text: "历史版本数量需在 1 到 50 个之间。", isError: true)
+        guard (0...50).contains(maxHistoryVersions) else {
+            settingsFeedback = BannerMessage(text: "历史版本数量需在 0 到 50 个之间。", isError: true)
             return
         }
         guard (1...2048).contains(maxVersionFileSizeMB) else {
@@ -694,6 +703,7 @@ final class AppStore: ObservableObject {
                 ]
                 return try client.updateConfig(patch: patch)
             }
+            UserDefaults.standard.set(draftMaxHistoryVersions, forKey: "lastHistoryLimit")
             config = updated.config
             hydrateSettingsDraft()
             settingsFeedback = BannerMessage(text: "设置已保存并立即生效。", isError: false)

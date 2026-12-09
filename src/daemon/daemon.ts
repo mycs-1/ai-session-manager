@@ -119,12 +119,12 @@ function validateConfigPatch(
     if (
       typeof patch.maxHistoryVersions !== 'number' ||
       !Number.isInteger(patch.maxHistoryVersions) ||
-      patch.maxHistoryVersions < 1 ||
+      patch.maxHistoryVersions < 0 ||
       patch.maxHistoryVersions > MAX_HISTORY_VERSIONS_LIMIT
     ) {
       return {
         ok: false,
-        error: `maxHistoryVersions must be an integer between 1 and ${MAX_HISTORY_VERSIONS_LIMIT}`,
+        error: `maxHistoryVersions must be an integer between 0 and ${MAX_HISTORY_VERSIONS_LIMIT}`,
       };
     }
     out.maxHistoryVersions = patch.maxHistoryVersions;
@@ -378,6 +378,12 @@ export class SessionManagerDaemon {
 
     this.watcher = new WorkspaceWatcher({
       debounceMs: options.watcherDebounceMs ?? 300,
+      onWorkspaceFileRemoved: (ev) => {
+        if (this.stopping) return;
+        if (this.engine.handleTrackedFileRemoved(ev.tool, ev.sessionId, ev.absPath)) {
+          this.engine.markSizeDirty(ev.tool, ev.sessionId);
+        }
+      },
       onWorkspaceFileChange: async (ev) => {
         if (this.stopping || this.engine.getMode() !== 'enforce') return;
         if (this.db.getTool(ev.tool)?.circuitOpen) return;
