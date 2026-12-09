@@ -1,57 +1,115 @@
 # AI Session Manager
 
-面向 macOS 的 AI 会话与本地文件自动清理管理器，统一支持 **Codex**、**Google Antigravity** 与 **DeepSeek Harness (DSH)**。
+**中文** · [English](#english)
 
-> A fast, zero-dependency macOS background service + native SwiftUI menu bar & management app that ties AI conversation lifecycles to local workspace files, historical versions, and macOS Trash recovery across Codex, Google Antigravity, and DeepSeek Harness (DSH).
+> 删掉或归档 AI 对话时，自动帮你整理和清理留下的本地临时文件，释放硬盘空间、随时可从系统废纸篓一键还原。  
+> 统一支持 **Codex**、**Google Antigravity** 与 **DeepSeek Harness (DSH)**（macOS）。
 
-## 核心能力
+---
 
-- **三端统一自动同步**：自动发现本机已安装的 Codex、Google Antigravity 与 DeepSeek Harness（DSH），监控新建、归档、恢复与删除状态变化；不修改软件核心源码，采用官方接口/Hook/插件 + 只读多信号校验。
-- **双层隔离目录与安全边界**：有项目时在项目内创建 `.ai-sessions/active/<tool>/<session-id>/`（自动写入 `.git/info/exclude` 不污染 Git），无项目或系统目录自动兜底 `~/AI-Sessions/`；项目正式源码、用户原始文件、受保护规则与跨会话引用文件永久免删。
-- **自动版本快照与原生废纸篓恢复**：会话目录内同一文件自动保留「当前文件 + 最近 3 个历史版本」；删除会话经多信号确认与冷静期后通过原生 macOS `FileManager.trashItem` 移入系统废纸篓，随时可一键原位还原（冲突自动保留双方）。
-- **已删历史对话比对与空间统计**：对比各软件当前列表与磁盘残留，支持按对话与文件粒度勾选移入废纸篓；统计每条对话真实占用空间（含 `.jsonl.zst` 压缩记录），支持按占用空间排序。
-- **原生 macOS 图形界面 + 极低占用**：自带原生 SwiftUI 5 页签管理窗口（总览、已删对话清理、全部对话、清理记录与撤回、偏好设置）、顶部菜单栏图标、61 KB 预编译原生助手 `aism-native` 以及 `launchd` 开机自启。
-- **零外部运行依赖**：纯 TypeScript + Node.js 内置 `node:sqlite` + 原生 Swift/AppKit/SwiftUI。
+## 它解决什么问题？
 
-## 快速安装（推荐）
+平时用 AI 助手写代码、查资料、做分析时，经常会遇到这些烦心事：
+- **对话删了，垃圾文件还在**：在软件里把旧对话删掉了，但硬盘里还残着一堆草稿、截图、中间产物和缓存，不知不觉吃掉好几个 GB。
+- **文件越积越乱**：不同对话生成的临时文件混在项目目录里，分不清哪个还能用、哪个可以删，不敢随便清理。
+- **怕误删正式文件**：手动清理时一不小心删错项目源码、客户原稿或还没交付的文件，找不回来。
+- **软件不止一个**：同时用 Codex、Antigravity、DSH，每个软件存数据的地方都不一样，管理起来非常麻烦。
 
-需要 **macOS 14+** 与 **Node.js 22.19+ / 24+**。
+**AI Session Manager** 在后台默默帮你把「对话」和「文件」绑在一起：
+- **聊完即隔离**：每个新对话都有独立的临时文件夹，不把正式项目目录弄乱（Git 仓库自动忽略，不会污染提交）。
+- **删对话 = 自动清临时文件**：在原软件里归档对话，对应临时文件自动收进归档区；取消归档自动还原；删除对话后等 15 秒自动移入 **macOS 系统废纸篓**。
+- **改坏了能反悔**：同一个文件反复改写时，自动保留最近 3 个历史版本；移入废纸篓的文件也能在窗口里一键原位还原。
+- **翻出历史残留大户**：自动对比三款软件里当前还在的对话，找出「软件里早就删了、但硬盘里还占着空间」的旧残留，并列出每条对话占了多少 MB/GB，让你按需勾选清理。
+- **正式文件永远安全**：项目正式目录里的源码、原稿、受保护文件和其他对话正在引用的文件，**绝不会**被自动删除。
 
-1. 前往本仓库 **Releases** 页面下载 `AI-Session-Manager-macOS.zip` 并解压；
-2. 双击 **`一键安装并自动扫描.command`**（或直接拖入 `~/Applications` 打开 `AI Session Manager.app` 点击「一键初始化并自动扫描」）；
-3. 首次打开若遇 macOS 未公证提示，右键应用选择「打开」或在「系统设置 → 隐私与安全性」点击「仍要打开」即可。
+---
 
-## 从源码构建与测试
+## 怎么安装和使用？（3 步上手）
+
+需要 **macOS 14 或更高版本**，以及 **Node.js 22.19+ / 24+**。
+
+1. 打开右侧 **[Releases](https://github.com/mycs-1/ai-session-manager/releases/latest)** 页面，下载 `AI-Session-Manager-macOS.zip` 并解压。
+2. 双击 **`一键安装并自动扫描.command`**（或把 `AI Session Manager.app` 拖进「应用程序」打开，点「一键初始化并自动扫描」）。
+   > 首次打开若遇到 macOS 安全提示，右键点击应用选择「打开」，或在「系统设置 → 隐私与安全性」点「仍要打开」即可。
+3. 装好后开机自动在后台运行，**平时完全不用管它**——正常在 Codex / Antigravity / DSH 里新建、归档、删除对话即可。需要查看空间占用、清理历史残留或还原误删文件时，点击屏幕右上角的菜单栏图标 → **「打开管理窗口…」**。
+
+### 管理窗口里能做什么？
+- **总览**：一眼看清三款软件是否正常、开启/暂停自动清理、立即扫描。
+- **已删对话清理**：专门列出已从软件里删掉但硬盘还留着文件的旧对话，支持按对话勾选或全选，一键移入废纸篓。
+- **全部对话**：查看每条对话目前占了多少空间，支持「按占用空间」排序快速揪出大文件，支持给单个文件加「保护防删」锁和回滚历史版本。
+- **清理记录与撤回**：每条记录显示原始对话名，随时点「还原」找回文件，也可以一键「清除记录」（只清列表不删文件）。
+- **偏好设置**：可视化调整删除等待秒数、保留版本数、永久免删路径规则等。
+
+---
+
+## 常用终端命令（可选）
+
+```bash
+ai-sm status                    # 查看后台服务和三款软件状态
+ai-sm sessions --sort size      # 按占用空间从大到小查看全部对话
+ai-sm orphans                   # 扫描已删对话留下的本地残留
+ai-sm adopt-all                 # 一键把旧对话纳入自动管理（不建空目录）
+ai-sm restore <id> --type action # 从废纸篓原位还原
+ai-sm uninstall --keep-data     # 完整卸载并保留你的所有文件
+```
+
+## 从源码构建（开发者）
 
 ```bash
 npm install
 npm run build
-bash scripts/build-release.sh   # 构建原生 App 与纯净分发包 release/AI-Session-Manager-macOS.zip
-npm test                        # 运行全量单元、集成与属性测试
+bash scripts/build-release.sh   # 构建原生 App 与便携安装包 release/AI-Session-Manager-macOS.zip
+npm test
 npm --prefix packages/dsh-bridge-plugin test
 ```
 
-## 常用 CLI 命令（`ai-sm`）
+---
+
+<a id="english"></a>
+
+## English
+
+> Automatically organize and clean up leftover local files when you archive or delete AI chats on macOS — freeing disk space while keeping everything recoverable via macOS Trash.  
+> Built for **Codex**, **Google Antigravity**, and **DeepSeek Harness (DSH)**.
+
+### What Problem Does It Solve?
+
+When you use AI coding assistants every day, local clutter piles up fast:
+- **Deleted chats leave gigabytes behind**: Removing an old conversation in the app often leaves drafts, scratch files, screenshots, and orphaned session data taking up gigabytes on disk.
+- **Messy project folders**: Temporary files from different chats mix into your real projects, making it hard to know what is safe to delete.
+- **Fear of accidental deletion**: Cleaning files manually risks deleting real source code, deliverables, or shared assets.
+- **Multiple AI tools**: Codex, Antigravity, and DSH each store sessions differently, making manual cleanup tedious.
+
+**AI Session Manager** runs quietly in the background on macOS and links every chat to its own local files:
+- **Per-chat isolation**: Each new chat gets its own temporary folder (excluded via `.git/info/exclude` so Git stays clean), keeping your actual project folders tidy.
+- **Archive & delete stay in sync**: Archive a chat in your AI app → its temporary files move to an archive folder. Unarchive → they return in place. Delete a chat → after a 15-second safety cooldown, its temporary files move to **macOS Trash** (never permanently wiped behind your back).
+- **Undo mistakes anytime**: Keeps the latest 3 history versions of overwritten files, and lets you restore trashed files in place with one click.
+- **Find hidden disk hogs & leftovers**: Compares what is currently in each app against what is still on disk, shows exact disk usage per conversation (including compressed `.jsonl.zst` logs), lets you sort by size, and lets you selectively trash leftover files from already-deleted chats.
+- **Real project files are never touched**: Your project source files, original files, protected paths, and files referenced by other active chats are strictly protected from automatic deletion.
+
+### Quick Start (3 Steps)
+
+Requires **macOS 14+** and **Node.js 22.19+ / 24+**.
+
+1. Download `AI-Session-Manager-macOS.zip` from **[Releases](https://github.com/mycs-1/ai-session-manager/releases/latest)** and unzip it.
+2. Double-click **`一键安装并自动扫描.command`** (or drag `AI Session Manager.app` into `~/Applications`, open it, and click one-click setup).
+   > On first launch, if macOS warns about an unnotarized app, right-click the app and choose **Open** (or allow it in **System Settings → Privacy & Security**).
+3. That's it — it starts automatically at login. Use Codex, Antigravity, and DSH as usual, and click the top menu bar icon whenever you want to open the native management window, inspect disk usage, clean leftovers, or restore files.
+
+### Build from Source
 
 ```bash
-ai-sm status                    # 查看守护进程与三端运行状态
-ai-sm doctor                    # 体检三端安装、数据结构与健康状态
-ai-sm dry-run                   # 只读预览扫描（零文件改动）
-ai-sm mode <enforce|dry-run|paused>
-ai-sm sessions --sort size      # 按占用空间查看全部对话
-ai-sm orphans                   # 扫描已不在软件中的历史残留
-ai-sm adopt-all                 # 一键惰性纳入历史对话（不建空目录）
-ai-sm restore <id> --type action
-ai-sm actions --clear           # 仅清空清理历史列表（不动任何文件）
-ai-sm uninstall --keep-data     # 完整卸载并保留用户数据
+npm install
+npm run build
+bash scripts/build-release.sh   # Builds the native SwiftUI app & release/AI-Session-Manager-macOS.zip
+npm test
+npm --prefix packages/dsh-bridge-plugin test
 ```
 
-## 安全机制
+### Privacy & Safety
 
-- **初次基线隔离**：首次扫描将既有历史会话标为未托管，绝不擅自删除历史文件。
-- **多信号删除确认 + 冷静期**：绝不凭单文件消失判定删除，运行中会话禁止清理。
-- **数据结构漂移单端熔断**：某软件升级导致存储结构变化时自动暂停该端清理并弹窗提醒，不影响另两款工具。
-- **零遥测、零外联**：所有元数据与日志完全保存在本机 `~/Library/Application Support/ai-session-manager/`。
+- **100% local, zero telemetry**: All metadata stays in `~/Library/Application Support/ai-session-manager/`.
+- **Safe by default**: Pre-existing historical chats are never auto-deleted on first run; active/running chats are never touched; if an AI app updates its storage format, that app's cleanup pauses automatically and alerts you.
 
 ## License
 
